@@ -1,3 +1,4 @@
+
 const https = require("https");
 
 
@@ -73,9 +74,7 @@ function requestToken() {
 
             try {
 
-                // =================================================
                 // AUTH BASE URI
-                // =================================================
 
                 const baseUrl =
                     normalizeBaseUrl(
@@ -90,9 +89,7 @@ function requestToken() {
                     );
 
 
-                // =================================================
                 // CLIENT CREDENTIALS
-                // =================================================
 
                 const clientId =
                     process.env.SFMC_CLIENT_ID;
@@ -123,17 +120,7 @@ function requestToken() {
                 }
 
 
-                // =================================================
                 // OPTIONAL BUSINESS UNIT
-                // =================================================
-                //
-                // If SFMC_TARGET_MID is configured, the token
-                // will be generated in that BU context.
-                //
-                // Salesforce supports account_id for
-                // server-to-server integrations.
-                //
-                // =================================================
 
                 const targetMid =
                     process.env.SFMC_TARGET_MID;
@@ -182,9 +169,7 @@ function requestToken() {
                 );
 
 
-                // =================================================
                 // HTTPS REQUEST
-                // =================================================
 
                 const request =
                     https.request(
@@ -221,9 +206,7 @@ function requestToken() {
                             let body = "";
 
 
-                            // =================================================
                             // RESPONSE DATA
-                            // =================================================
 
                             response.on(
                                 "data",
@@ -235,9 +218,7 @@ function requestToken() {
                             );
 
 
-                            // =================================================
                             // RESPONSE COMPLETE
-                            // =================================================
 
                             response.on(
                                 "end",
@@ -261,9 +242,7 @@ function requestToken() {
                                     }
 
 
-                                    // =================================================
                                     // PARSE JSON
-                                    // =================================================
 
                                     let data;
 
@@ -290,9 +269,7 @@ function requestToken() {
                                     }
 
 
-                                    // =================================================
                                     // ACCESS TOKEN
-                                    // =================================================
 
                                     if (
                                         !data.access_token
@@ -309,9 +286,7 @@ function requestToken() {
                                     }
 
 
-                                    // =================================================
                                     // INSTANCE URLS
-                                    // =================================================
 
                                     const restInstanceUrl =
                                         data.rest_instance_url ||
@@ -345,9 +320,7 @@ function requestToken() {
                                     }
 
 
-                                    // =================================================
                                     // RESOLVE
-                                    // =================================================
 
                                     resolve({
 
@@ -377,15 +350,11 @@ function requestToken() {
 
                                 });
 
-                            }
-
                         }
                     );
 
 
-                // =================================================
                 // REQUEST ERROR
-                // =================================================
 
                 request.on(
                     "error",
@@ -403,9 +372,7 @@ function requestToken() {
                 );
 
 
-                // =================================================
                 // REQUEST TIMEOUT
-                // =================================================
 
                 request.on(
                     "timeout",
@@ -425,9 +392,7 @@ function requestToken() {
                 );
 
 
-                // =================================================
                 // SEND REQUEST
-                // =================================================
 
                 request.write(
                     payload
@@ -460,9 +425,7 @@ async function getAuthDetails() {
         Date.now();
 
 
-    // =========================================================
     // RETURN CACHED TOKEN
-    // =========================================================
 
     if (
         cachedAuth &&
@@ -474,9 +437,7 @@ async function getAuthDetails() {
     }
 
 
-    // =========================================================
     // PREVENT DUPLICATE TOKEN REQUESTS
-    // =========================================================
 
     if (
         tokenRequestPromise
@@ -487,9 +448,7 @@ async function getAuthDetails() {
     }
 
 
-    // =========================================================
     // REQUEST NEW TOKEN
-    // =========================================================
 
     tokenRequestPromise =
         requestToken()
@@ -502,17 +461,7 @@ async function getAuthDetails() {
                         ) || 1080;
 
 
-                    // =================================================
                     // REFRESH BUFFER
-                    // =================================================
-                    //
-                    // Salesforce documents 1080 seconds as the
-                    // expires_in value for the recommended
-                    // refresh window.
-                    //
-                    // We refresh 120 seconds early.
-                    //
-                    // =================================================
 
                     const refreshBuffer =
                         Math.min(
@@ -559,9 +508,7 @@ async function getAuthDetails() {
                     };
 
 
-                    // =================================================
                     // LOG ONLY NON-SENSITIVE INFORMATION
-                    // =================================================
 
                     console.log(
                         "================================================"
@@ -698,11 +645,6 @@ async function getSoapInstanceUrl() {
 
 // =========================================================
 // CLEAR TOKEN CACHE
-// =========================================================
-//
-// Useful if SFMC returns 401 and you want to force
-// the next request to obtain a new token.
-//
 // =========================================================
 
 function clearAuthCache() {
