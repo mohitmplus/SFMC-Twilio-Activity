@@ -1,971 +1,467 @@
-const { getAccessToken } = require("./sfmcAuth");
-
+const https = require("https");
 
 // =========================================================
-// SFMC REST BASE URL
+// TOKEN CACHE
 // =========================================================
 
-function getRestBaseUrl() {
+let cachedAuth = null;
+let tokenExpiresAt = 0;
+let tokenRequestPromise = null;
 
-    const baseUrl =
-        process.env.SFMC_REST_BASE_URI;
+// =========================================================
+// NORMALIZE URL
+// =========================================================
 
-    if (!baseUrl) {
-
+function normalizeBaseUrl(url) {
+    if (!url) {
         throw new Error(
-            "SFMC_REST_BASE_URI is not configured"
+            "SFMC_AUTH_BASE_URI is not configured"
         );
     }
 
-    return baseUrl.endsWith("/")
-        ? baseUrl
-        : `${baseUrl}/`;
+    return url.endsWith("/")
+        ? url
+        : `${url}/`;
 }
 
-
 // =========================================================
-// REQUIRED ENVIRONMENT VARIABLE
-// =========================================================
-
-function requireEnv(name) {
-
-    if (!process.env[name]) {
-
-        throw new Error(
-            `${name} is not configured`
-        );
-    }
-
-    return process.env[name];
-}
-
-
-// =========================================================
-// BOOLEAN CONVERSION
+// SAFE ERROR
 // =========================================================
 
-function toBoolean(value) {
-
+function safeErrorText(value) {
     if (
-        value === true ||
-        value === 1
+        value === undefined ||
+        value === null
     ) {
-
-        return true;
-    }
-
-    if (
-        value === false ||
-        value === 0 ||
-        value === null ||
-        value === undefined
-    ) {
-
-        return false;
-    }
-
-    return (
-        String(value)
-            .trim()
-            .toLowerCase() === "true" ||
-        String(value)
-            .trim() === "1" ||
-        String(value)
-            .trim()
-            .toLowerCase() === "yes"
-    );
-}
-
-
-// =========================================================
-// NORMALIZE MOBILE NUMBER
-// =========================================================
-//
-// Twilio:
-//
-// +916377783635
-//
-// SFMC:
-//
-// 916377783635
-//
-// =========================================================
-
-function normalizeMobileNumber(
-    mobileNumber
-) {
-
-    if (
-        mobileNumber === undefined ||
-        mobileNumber === null
-    ) {
-
         return "";
     }
 
-    return String(mobileNumber)
-        .replace(/\D/g, "");
+    return String(value)
+        .replace(
+            /client_secret["']?\s*[:=]\s*["'][^"']+["']/gi,
+            "client_secret: [REDACTED]"
+        )
+        .replace(
+            /access_token["']?\s*[:=]\s*["'][^"']+["']/gi,
+            "access_token: [REDACTED]"
+        );
 }
 
-
 // =========================================================
-// GENERIC SFMC REQUEST
-// =========================================================
-
-async function sfmcRequest(
-    method,
-    url,
-    body = null
-) {
-
-    const token =
-        await getAccessToken();
-
-
-    const options = {
-
-        method,
-
-        headers: {
-
-            Authorization:
-                `Bearer ${token}`,
-
-            Accept:
-                "application/json"
-
-        }
-
-    };
-
-
-    if (body !== null) {
-
-        options.headers[
-            "Content-Type"
-        ] = "application/json";
-
-        options.body =
-            JSON.stringify(body);
-    }
-
-
-    const response =
-        await fetch(
-            url,
-            options
-        );
-
-
-    const responseText =
-        await response.text();
-
-
-    let responseData = {};
-
-
-    try {
-
-        responseData =
-            responseText
-                ? JSON.parse(
-                    responseText
-                )
-                : {};
-
-    }
-
-    catch {
-
-        responseData = {
-
-            raw:
-                responseText
-
-        };
-    }
-
-
-    if (!response.ok) {
-
-        throw new Error(
-
-            `SFMC API ${response.status}: ` +
-            `${JSON.stringify(
-                responseData
-            )}`
-
-        );
-    }
-
-
-    return responseData;
-}
-
-
-// =========================================================
-// NORMALIZE CONSENT RESPONSE
-// =========================================================
-//
-// SFMC may return field names with different casing:
-//
-// smsoptin
-// SMSOptIn
-//
-// mobilenumber
-// MobileNumber
-//
-// This function makes our Node.js code consistent.
-//
+// REQUEST TOKEN
 // =========================================================
 
-function normalizeConsentRecord(
-    record
-) {
+function requestToken() {
+    return new Promise((resolve, reject) => {
+        try {
+            // AUTH BASE URI
 
-    if (!record) {
-
-        return null;
-    }
-
-
-    const getValue =
-        (
-            camelCaseName,
-            pascalCaseName,
-            lowerCaseName
-        ) => {
-
-            if (
-                record[
-                    camelCaseName
-                ] !== undefined
-            ) {
-
-                return record[
-                    camelCaseName
-                ];
-            }
-
-            if (
-                record[
-                    pascalCaseName
-                ] !== undefined
-            ) {
-
-                return record[
-                    pascalCaseName
-                ];
-            }
-
-            if (
-                record[
-                    lowerCaseName
-                ] !== undefined
-            ) {
-
-                return record[
-                    lowerCaseName
-                ];
-            }
-
-            return "";
-        };
-
-
-    return {
-
-        ContactKey:
-            getValue(
-                "contactKey",
-                "ContactKey",
-                "contactkey"
-            ) || "",
-
-
-        MobileNumber:
-            getValue(
-                "mobileNumber",
-                "MobileNumber",
-                "mobilenumber"
-            ) || "",
-
-
-        SMSOptIn:
-            toBoolean(
-                getValue(
-                    "smsOptIn",
-                    "SMSOptIn",
-                    "smsoptin"
-                )
-            ),
-
-
-        OptInDate:
-            getValue(
-                "optInDate",
-                "OptInDate",
-                "optindate"
-            ) || "",
-
-
-        OptOutDate:
-            getValue(
-                "optOutDate",
-                "OptOutDate",
-                "optoutdate"
-            ) || "",
-
-
-        OptInSource:
-            getValue(
-                "optInSource",
-                "OptInSource",
-                "optinsource"
-            ) || "",
-
-
-        OptOutSource:
-            getValue(
-                "optOutSource",
-                "OptOutSource",
-                "optoutsource"
-            ) || "",
-
-
-        ConsentVersion:
-            getValue(
-                "consentVersion",
-                "ConsentVersion",
-                "consentversion"
-            ) || "",
-
-
-        LastUpdated:
-            getValue(
-                "lastUpdated",
-                "LastUpdated",
-                "lastupdated"
-            ) || "",
-
-
-        TwilioOptOutStatus:
-            getValue(
-                "twilioOptOutStatus",
-                "TwilioOptOutStatus",
-                "twiliooptoutstatus"
-            ) || ""
-
-    };
-}
-
-
-// =========================================================
-// GET CONSENT BY CONTACT KEY
-// =========================================================
-//
-// Used by Journey Builder.
-//
-// ContactKey = Salesforce Contact/Lead ID.
-//
-// =========================================================
-
-async function getConsent(
-    contactKey
-) {
-
-    if (!contactKey) {
-
-        throw new Error(
-            "ContactKey is required for consent lookup"
-        );
-    }
-
-
-    const deKey =
-        requireEnv(
-            "SFMC_CONSENT_DE_KEY"
-        );
-
-
-    const encodedDEKey =
-        encodeURIComponent(
-            deKey
-        );
-
-
-    const escapedContactKey =
-        String(contactKey)
-            .replace(
-                /'/g,
-                "''"
+            const baseUrl = normalizeBaseUrl(
+                process.env.SFMC_AUTH_BASE_URI
             );
 
-
-    const filter =
-        `ContactKey eq '${escapedContactKey}'`;
-
-
-    const url =
-        `${getRestBaseUrl()}` +
-        `data/v1/customobjectdata/key/` +
-        `${encodedDEKey}` +
-        `/rowset` +
-        `?$filter=` +
-        `${encodeURIComponent(
-            filter
-        )}`;
-
-
-    console.log(
-        "SFMC ContactKey consent lookup:",
-        contactKey
-    );
-
-
-    const result =
-        await sfmcRequest(
-            "GET",
-            url
-        );
-
-
-    if (
-        !result ||
-        !Array.isArray(
-            result.items
-        ) ||
-        result.items.length === 0
-    ) {
-
-        return null;
-    }
-
-
-    const item =
-        result.items[0];
-
-
-    return normalizeConsentRecord(
-        item.values || item
-    );
-}
-
-
-// =========================================================
-// GET CONSENT BY MOBILE NUMBER
-// =========================================================
-//
-// This is the main function used by Twilio.
-//
-// Twilio:
-// +916377783635
-//
-// SFMC:
-// 916377783635
-//
-// =========================================================
-
-async function getConsentByMobile(
-    mobileNumber
-) {
-
-    const cleanNumber =
-        normalizeMobileNumber(
-            mobileNumber
-        );
-
-
-    if (!cleanNumber) {
-
-        throw new Error(
-            "MobileNumber is required for consent lookup"
-        );
-    }
-
-
-    const deKey =
-        requireEnv(
-            "SFMC_CONSENT_DE_KEY"
-        );
-
-
-    const escapedMobileNumber =
-        cleanNumber.replace(
-            /'/g,
-            "''"
-        );
-
-
-    const filter =
-        `MobileNumber eq '${escapedMobileNumber}'`;
-
-
-    const url =
-        `${getRestBaseUrl()}` +
-        `data/v1/customobjectdata/key/` +
-        `${encodeURIComponent(
-            deKey
-        )}` +
-        `/rowset` +
-        `?$filter=` +
-        `${encodeURIComponent(
-            filter
-        )}`;
-
-
-    console.log(
-        "================================================"
-    );
-
-    console.log(
-        "SFMC MOBILE CONSENT LOOKUP"
-    );
-
-    console.log(
-        "Original:",
-        mobileNumber
-    );
-
-    console.log(
-        "SFMC MobileNumber:",
-        cleanNumber
-    );
-
-    console.log(
-        "================================================"
-    );
-
-
-    const result =
-        await sfmcRequest(
-            "GET",
-            url
-        );
-
-
-    if (
-        !result ||
-        !Array.isArray(
-            result.items
-        ) ||
-        result.items.length === 0
-    ) {
-
-        console.log(
-            "No consent record found for:",
-            cleanNumber
-        );
-
-        return null;
-    }
-
-
-    const item =
-        result.items[0];
-
-
-    const record =
-        normalizeConsentRecord(
-            item.values || item
-        );
-
-
-    console.log(
-        "Consent record found:",
-        JSON.stringify(
-            record,
-            null,
-            2
-        )
-    );
-
-
-    return record;
-}
-
-
-// =========================================================
-// UPSERT CONSENT BY MOBILE NUMBER
-// =========================================================
-//
-// IMPORTANT:
-//
-// MobileNumber must be configured as a Primary Key
-// in the SFMC Consent DE.
-//
-// =========================================================
-
-async function upsertConsent(
-    values
-) {
-
-    const deKey =
-        requireEnv(
-            "SFMC_CONSENT_DE_KEY"
-        );
-
-
-    const mobileNumber =
-        normalizeMobileNumber(
-            values.MobileNumber
-        );
-
-
-    if (!mobileNumber) {
-
-        throw new Error(
-            "MobileNumber is required for consent upsert"
-        );
-    }
-
-
-    const url =
-        `${getRestBaseUrl()}` +
-        `hub/v1/dataevents/key/` +
-        `${encodeURIComponent(
-            deKey
-        )}` +
-        `/rowset`;
-
-
-    const payload = [
-
-        {
-
-            keys: {
-
-                MobileNumber:
-                    mobileNumber
-
-            },
-
-
-            values: {
-
-                MobileNumber:
-                    mobileNumber,
-
-
-                ContactKey:
-                    values.ContactKey ||
-                    "",
-
-
-                SMSOptIn:
-                    toBoolean(
-                        values.SMSOptIn
-                    ),
-
-
-                OptInDate:
-                    values.OptInDate ||
-                    null,
-
-
-                OptOutDate:
-                    values.OptOutDate ||
-                    null,
-
-
-                OptInSource:
-                    values.OptInSource ||
-                    "",
-
-
-                OptOutSource:
-                    values.OptOutSource ||
-                    "",
-
-
-                ConsentVersion:
-                    values.ConsentVersion ||
-                    "",
-
-
-                LastUpdated:
-                    values.LastUpdated ||
-                    new Date().toISOString(),
-
-
-                TwilioOptOutStatus:
-                    values.TwilioOptOutStatus ||
-                    ""
-
+            const url = new URL(
+                "v2/token",
+                baseUrl
+            );
+
+            // CLIENT CREDENTIALS
+
+            const clientId =
+                process.env.SFMC_CLIENT_ID;
+
+            const clientSecret =
+                process.env.SFMC_CLIENT_SECRET;
+
+            if (!clientId) {
+                return reject(
+                    new Error(
+                        "SFMC_CLIENT_ID is missing"
+                    )
+                );
             }
 
+            if (!clientSecret) {
+                return reject(
+                    new Error(
+                        "SFMC_CLIENT_SECRET is missing"
+                    )
+                );
+            }
+
+            // OPTIONAL BUSINESS UNIT
+
+            const targetMid =
+                process.env.SFMC_TARGET_MID;
+
+            const payloadObject = {
+                grant_type: "client_credentials",
+                client_id: clientId,
+                client_secret: clientSecret
+            };
+
+            if (
+                targetMid &&
+                String(targetMid).trim()
+            ) {
+                payloadObject.account_id =
+                    Number(targetMid) ||
+                    String(targetMid).trim();
+            }
+
+            const payload = JSON.stringify(
+                payloadObject
+            );
+
+            console.log(
+                "Requesting new SFMC OAuth token..."
+            );
+
+            // HTTPS REQUEST
+
+            const request = https.request(
+                url,
+                {
+                    method: "POST",
+
+                    headers: {
+                        "Content-Type": "application/json",
+                        Accept: "application/json",
+                        "Content-Length": Buffer.byteLength(
+                            payload
+                        )
+                    },
+
+                    timeout: 30000
+                },
+
+                response => {
+                    let body = "";
+
+                    // RESPONSE DATA
+
+                    response.on(
+                        "data",
+                        chunk => {
+                            body += chunk;
+                        }
+                    );
+
+                    // RESPONSE COMPLETE
+
+                    response.on(
+                        "end",
+                        () => {
+                            if (
+                                response.statusCode < 200 ||
+                                response.statusCode >= 300
+                            ) {
+                                return reject(
+                                    new Error(
+                                        `SFMC OAuth failed (${response.statusCode}): ${safeErrorText(body)}`
+                                    )
+                                );
+                            }
+
+                            // PARSE JSON
+
+                            let data;
+
+                            try {
+                                data = JSON.parse(body);
+                            } catch (error) {
+                                return reject(
+                                    new Error(
+                                        `Unable to parse SFMC OAuth response: ${error.message}`
+                                    )
+                                );
+                            }
+
+                            // ACCESS TOKEN
+
+                            if (!data.access_token) {
+                                return reject(
+                                    new Error(
+                                        "SFMC OAuth response did not contain access_token"
+                                    )
+                                );
+                            }
+
+                            // INSTANCE URLS
+
+                            const restInstanceUrl =
+                                data.rest_instance_url ||
+                                process.env.SFMC_REST_BASE_URI;
+
+                            const soapInstanceUrl =
+                                data.soap_instance_url ||
+                                process.env.SFMC_SOAP_BASE_URI;
+
+                            if (!restInstanceUrl) {
+                                console.warn(
+                                    "WARNING: SFMC REST instance URL was not returned and SFMC_REST_BASE_URI is not configured."
+                                );
+                            }
+
+                            if (!soapInstanceUrl) {
+                                console.warn(
+                                    "WARNING: SFMC SOAP instance URL was not returned and SFMC_SOAP_BASE_URI is not configured."
+                                );
+                            }
+
+                            // RESOLVE
+
+                            resolve({
+                                access_token:
+                                    data.access_token,
+
+                                token_type:
+                                    data.token_type || "Bearer",
+
+                                expires_in:
+                                    Number(data.expires_in) || 1080,
+
+                                scope:
+                                    data.scope || "",
+
+                                rest_instance_url:
+                                    restInstanceUrl,
+
+                                soap_instance_url:
+                                    soapInstanceUrl
+                            });
+                        }
+                    );
+                }
+            );
+
+            // REQUEST ERROR
+
+            request.on(
+                "error",
+                error => {
+                    reject(
+                        new Error(
+                            `SFMC OAuth network error: ${error.message}`
+                        )
+                    );
+                }
+            );
+
+            // REQUEST TIMEOUT
+
+            request.on(
+                "timeout",
+                () => {
+                    request.destroy();
+
+                    reject(
+                        new Error(
+                            "SFMC OAuth request timed out after 30 seconds"
+                        )
+                    );
+                }
+            );
+
+            // SEND REQUEST
+
+            request.write(payload);
+            request.end();
+
+        } catch (error) {
+            reject(error);
         }
-
-    ];
-
-
-    console.log(
-        "================================================"
-    );
-
-    console.log(
-        "SFMC CONSENT UPSERT"
-    );
-
-    console.log(
-        JSON.stringify(
-            payload,
-            null,
-            2
-        )
-    );
-
-    console.log(
-        "================================================"
-    );
-
-
-    return sfmcRequest(
-        "POST",
-        url,
-        payload
-    );
-}
-
-
-// =========================================================
-// OPT-OUT
-// =========================================================
-//
-// IMPORTANT:
-//
-// MobileNumber is the ONLY required identifier.
-//
-// ContactKey is optional and is preserved if available.
-//
-// =========================================================
-
-async function optOut({
-
-    contactKey = "",
-
-    mobileNumber,
-
-    source = "Twilio",
-
-    consentVersion = "v1"
-
-}) {
-
-    const cleanNumber =
-        normalizeMobileNumber(
-            mobileNumber
-        );
-
-
-    if (!cleanNumber) {
-
-        throw new Error(
-            "MobileNumber is required for opt-out"
-        );
-    }
-
-
-    // =====================================================
-    // FIND EXISTING RECORD BY MOBILE
-    // =====================================================
-
-    const existing =
-        await getConsentByMobile(
-            cleanNumber
-        );
-
-
-    if (!existing) {
-
-        throw new Error(
-            `No consent record found for MobileNumber ${cleanNumber}`
-        );
-    }
-
-
-    const now =
-        new Date().toISOString();
-
-
-    // =====================================================
-    // PRESERVE EXISTING CONTACT KEY
-    // =====================================================
-
-    const existingContactKey =
-        existing.ContactKey ||
-        "";
-
-
-    const finalContactKey =
-        contactKey ||
-        existingContactKey ||
-        "";
-
-
-    // =====================================================
-    // UPDATE CONSENT
-    // =====================================================
-
-    return upsertConsent({
-
-        ContactKey:
-            finalContactKey,
-
-        MobileNumber:
-            cleanNumber,
-
-        SMSOptIn:
-            false,
-
-        OptInDate:
-            existing.OptInDate ||
-            null,
-
-        OptOutDate:
-            now,
-
-        OptInSource:
-            existing.OptInSource ||
-            "",
-
-        OptOutSource:
-            source,
-
-        ConsentVersion:
-            existing.ConsentVersion ||
-            consentVersion,
-
-        LastUpdated:
-            now,
-
-        TwilioOptOutStatus:
-            "OptedOut"
-
     });
 }
 
-
 // =========================================================
-// OPT-IN
-// =========================================================
-//
-// MobileNumber is the primary operational identifier.
-//
-// ContactKey is optional. If supplied, it is stored.
-// Otherwise existing ContactKey is preserved.
-//
+// GET AUTH DETAILS
 // =========================================================
 
-async function optIn({
+async function getAuthDetails() {
+    const now = Date.now();
 
-    contactKey = "",
+    // RETURN CACHED TOKEN
 
-    mobileNumber,
+    if (
+        cachedAuth &&
+        tokenExpiresAt > now
+    ) {
+        return cachedAuth;
+    }
 
-    source = "Preference Center",
+    // PREVENT DUPLICATE TOKEN REQUESTS
 
-    consentVersion = "v1"
+    if (tokenRequestPromise) {
+        return tokenRequestPromise;
+    }
 
-}) {
+    // REQUEST NEW TOKEN
 
-    const cleanNumber =
-        normalizeMobileNumber(
-            mobileNumber
-        );
+    tokenRequestPromise = requestToken()
+        .then(tokenResponse => {
+            const expiresIn =
+                Number(tokenResponse.expires_in) || 1080;
 
+            // REFRESH BUFFER
 
-    if (!cleanNumber) {
+            const refreshBuffer = Math.min(
+                120,
+                Math.max(
+                    30,
+                    Math.floor(expiresIn * 0.1)
+                )
+            );
 
+            tokenExpiresAt =
+                Date.now() +
+                Math.max(
+                    30,
+                    expiresIn - refreshBuffer
+                ) * 1000;
+
+            cachedAuth = {
+                access_token:
+                    tokenResponse.access_token,
+
+                token_type:
+                    tokenResponse.token_type,
+
+                expires_in:
+                    expiresIn,
+
+                scope:
+                    tokenResponse.scope,
+
+                rest_instance_url:
+                    tokenResponse.rest_instance_url,
+
+                soap_instance_url:
+                    tokenResponse.soap_instance_url
+            };
+
+            // LOG NON-SENSITIVE INFORMATION
+
+            console.log(
+                "================================================"
+            );
+
+            console.log(
+                "SFMC OAuth token generated successfully"
+            );
+
+            console.log(
+                "Token expires in:",
+                expiresIn,
+                "seconds"
+            );
+
+            console.log(
+                "Token refresh scheduled before expiration"
+            );
+
+            console.log(
+                "REST instance:",
+                cachedAuth.rest_instance_url || "Not available"
+            );
+
+            console.log(
+                "SOAP instance:",
+                cachedAuth.soap_instance_url || "Not available"
+            );
+
+            console.log(
+                "================================================"
+            );
+
+            return cachedAuth;
+        })
+        .finally(() => {
+            tokenRequestPromise = null;
+        });
+
+    return tokenRequestPromise;
+}
+
+// =========================================================
+// GET ACCESS TOKEN
+// =========================================================
+
+async function getAccessToken() {
+    const auth = await getAuthDetails();
+
+    if (
+        !auth ||
+        !auth.access_token
+    ) {
         throw new Error(
-            "MobileNumber is required for opt-in"
+            "SFMC access token is not available"
         );
     }
 
-
-    // =====================================================
-    // FIND EXISTING RECORD
-    // =====================================================
-
-    const existing =
-        await getConsentByMobile(
-            cleanNumber
-        );
-
-
-    const now =
-        new Date().toISOString();
-
-
-    // =====================================================
-    // PRESERVE EXISTING CONTACT KEY
-    // =====================================================
-
-    const existingContactKey =
-        existing?.ContactKey ||
-        "";
-
-
-    const finalContactKey =
-        contactKey ||
-        existingContactKey ||
-        "";
-
-
-    // =====================================================
-    // UPDATE CONSENT
-    // =====================================================
-
-    return upsertConsent({
-
-        ContactKey:
-            finalContactKey,
-
-        MobileNumber:
-            cleanNumber,
-
-        SMSOptIn:
-            true,
-
-        OptInDate:
-            now,
-
-        OptOutDate:
-            null,
-
-        OptInSource:
-            source,
-
-        OptOutSource:
-            "",
-
-        ConsentVersion:
-            consentVersion,
-
-        LastUpdated:
-            now,
-
-        TwilioOptOutStatus:
-            "Active"
-
-    });
+    return auth.access_token;
 }
 
+// =========================================================
+// GET REST INSTANCE URL
+// =========================================================
+
+async function getRestInstanceUrl() {
+    const auth = await getAuthDetails();
+
+    if (
+        !auth ||
+        !auth.rest_instance_url
+    ) {
+        throw new Error(
+            "SFMC REST instance URL is not available"
+        );
+    }
+
+    return auth.rest_instance_url;
+}
+
+// =========================================================
+// GET SOAP INSTANCE URL
+// =========================================================
+
+async function getSoapInstanceUrl() {
+    const auth = await getAuthDetails();
+
+    if (
+        !auth ||
+        !auth.soap_instance_url
+    ) {
+        throw new Error(
+            "SFMC SOAP instance URL is not available"
+        );
+    }
+
+    return auth.soap_instance_url;
+}
+
+// =========================================================
+// CLEAR TOKEN CACHE
+// =========================================================
+
+function clearAuthCache() {
+    cachedAuth = null;
+    tokenExpiresAt = 0;
+    tokenRequestPromise = null;
+
+    console.log(
+        "SFMC OAuth cache cleared"
+    );
+}
 
 // =========================================================
 // EXPORTS
 // =========================================================
 
 module.exports = {
-
-    getConsent,
-
-    getConsentByMobile,
-
-    upsertConsent,
-
-    optIn,
-
-    optOut
-
+    getAccessToken,
+    getAuthDetails,
+    getRestInstanceUrl,
+    getSoapInstanceUrl,
+    clearAuthCache
 };
