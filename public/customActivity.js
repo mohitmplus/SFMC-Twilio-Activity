@@ -30,164 +30,264 @@
 
 
     // =====================================================
-    // DOCUMENT READY
+    // API CONFIGURATION
     // =====================================================
 
-    $(document).ready(function () {
-
-        console.log(
-            "================================================"
-        );
-
-        console.log(
-            "TWILIO SMS CUSTOM ACTIVITY INITIALIZING"
-        );
-
-        console.log(
-            "================================================"
-        );
-
-
-        connection.trigger(
-            "ready"
-        );
-
-
-        /*
-         * Ask Journey Builder for the current
-         * interaction / journey definition.
-         */
-
-        connection.trigger(
-            "requestInteraction"
-        );
-
-
-        /*
-         * Ask Journey Builder for activity
-         * configuration.
-         */
-
-        connection.trigger(
-            "requestActivity"
-        );
-
-    });
+    const API_BASE_URL =
+        window.location.origin;
 
 
     // =====================================================
-    // REQUESTED INTERACTION
+    // LOGGING
     // =====================================================
 
-    connection.on(
-        "requestedInteraction",
-        async function (interaction) {
+    function log(message, data) {
 
-            console.log(
-                "================================================"
-            );
+        console.log(
+            "[TWILIO ACTIVITY]",
+            message,
+            data || ""
+        );
 
-            console.log(
-                "REQUESTED INTERACTION"
-            );
+    }
 
-            console.log(
-                JSON.stringify(
-                    interaction,
-                    null,
-                    2
+
+    // =====================================================
+    // PHONE FIELD DETECTION
+    // =====================================================
+
+    function detectPhoneField(fields) {
+
+        if (!Array.isArray(fields)) {
+            return "";
+        }
+
+        const phonePatterns = [
+            "mobilephone",
+            "mobile_phone",
+            "mobile",
+            "phone",
+            "phonenumber",
+            "phone_number",
+            "telephone",
+            "cellphone",
+            "cell_phone"
+        ];
+
+        const matchedField = fields.find(field => {
+
+            const name = String(
+                field.name || field.key || field.value || ""
+            ).toLowerCase().replace(/[^a-z0-9]/g, "");
+
+            return phonePatterns.some(pattern =>
+                name.includes(
+                    pattern.replace(/[^a-z0-9]/g, "")
                 )
             );
 
-            console.log(
-                "================================================"
-            );
+        });
 
+        return matchedField
+            ? matchedField.name || matchedField.key || matchedField.value
+            : "";
 
-            try {
-
-                eventDefinitionKey =
-                    findEventDefinitionKey(
-                        interaction
-                    );
-
-
-                console.log(
-                    "Detected Event Definition Key:",
-                    eventDefinitionKey
-                );
-
-
-                if (
-                    eventDefinitionKey
-                ) {
-
-                    await loadEventFields();
-
-                }
-                else {
-
-                    showFieldError(
-                        "Unable to determine Journey Event Definition Key."
-                    );
-
-                }
-
-            }
-            catch (error) {
-
-                console.error(
-                    "Interaction initialization failed:",
-                    error
-                );
-
-
-                showFieldError(
-                    error.message
-                );
-
-            }
-
-        }
-    );
+    }
 
 
     // =====================================================
-    // INIT ACTIVITY
+    // LOAD JOURNEY EVENT FIELDS
+    // =====================================================
+
+    function loadEventFields() {
+
+        if (!eventDefinitionKey) {
+
+            log(
+                "Event Definition Key is not available."
+            );
+
+            return;
+
+        }
+
+        log(
+            "Loading Journey Event Fields",
+            eventDefinitionKey
+        );
+
+        $.ajax({
+
+            url:
+                `${API_BASE_URL}/event-fields?eventDefinitionKey=${encodeURIComponent(eventDefinitionKey)}`,
+
+            method: "GET",
+
+            dataType: "json",
+
+            success: function (response) {
+
+                log(
+                    "Event Fields Response",
+                    response
+                );
+
+                journeyEventFields =
+                    response.fields || response || [];
+
+                if (!Array.isArray(journeyEventFields)) {
+                    journeyEventFields = [];
+                }
+
+                /*
+                 * Automatically detect a phone field
+                 * if no existing configuration is available.
+                 */
+
+                if (!selectedPhoneField) {
+
+                    selectedPhoneField =
+                        detectPhoneField(
+                            journeyEventFields
+                        );
+
+                }
+
+                renderPhoneFieldSelector();
+
+            },
+
+            error: function (xhr, status, error) {
+
+                console.error(
+                    "Unable to load Journey Event Fields:",
+                    error
+                );
+
+                console.error(
+                    xhr.responseText
+                );
+
+            }
+
+        });
+
+    }
+
+
+    // =====================================================
+    // RENDER PHONE FIELD SELECTOR
+    // =====================================================
+
+    function renderPhoneFieldSelector() {
+
+        /*
+         * The phone selector is retained in this
+         * original file for displaying available fields.
+         */
+
+        const container =
+            document.querySelector(".variables-box");
+
+        if (!container) {
+            return;
+        }
+
+        let selector =
+            document.getElementById("phoneField");
+
+        if (!selector) {
+
+            const wrapper =
+                document.createElement("div");
+
+            wrapper.className =
+                "phone-field-wrapper";
+
+            wrapper.innerHTML = `
+                <label for="phoneField">
+                    Mobile / Phone Field
+                </label>
+                <select id="phoneField">
+                    <option value="">
+                        Select Mobile / Phone Field
+                    </option>
+                </select>
+            `;
+
+            container.appendChild(wrapper);
+
+            selector =
+                document.getElementById("phoneField");
+
+        }
+
+        selector.innerHTML = `
+            <option value="">
+                Select Mobile / Phone Field
+            </option>
+        `;
+
+        journeyEventFields.forEach(field => {
+
+            const fieldName =
+                field.name || field.key || field.value;
+
+            if (!fieldName) {
+                return;
+            }
+
+            const option =
+                document.createElement("option");
+
+            option.value = fieldName;
+
+            option.textContent =
+                field.label || fieldName;
+
+            selector.appendChild(option);
+
+        });
+
+        if (selectedPhoneField) {
+
+            selector.value =
+                selectedPhoneField;
+
+        }
+
+        selector.addEventListener(
+            "change",
+            function () {
+
+                selectedPhoneField =
+                    selector.value || "";
+
+                log(
+                    "Selected Phone Field",
+                    selectedPhoneField
+                );
+
+            }
+        );
+
+    }
+
+
+    // =====================================================
+    // JOURNEY INTERACTION
     // =====================================================
 
     connection.on(
         "initActivity",
         function (data) {
 
-            console.log(
-                "================================================"
+            log(
+                "INIT ACTIVITY",
+                data
             );
 
-            console.log(
-                "INIT ACTIVITY"
-            );
-
-            console.log(
-                JSON.stringify(
-                    data,
-                    null,
-                    2
-                )
-            );
-
-            console.log(
-                "================================================"
-            );
-
-
-            if (data) {
-
-                payload =
-                    data;
-
-            }
-
+            payload = data || {};
 
             restoreActivityConfiguration();
 
@@ -196,839 +296,63 @@
 
 
     // =====================================================
-    // FIND EVENT DEFINITION KEY
+    // REQUESTED INTERACTION
     // =====================================================
 
-    function findEventDefinitionKey(
-        interaction
-    ) {
+    connection.on(
+        "requestedInteraction",
+        function (interaction) {
 
-        if (!interaction) {
-
-            return "";
-
-        }
-
-
-        /*
-         * Standard Journey Builder structure.
-         */
-
-        if (
-            Array.isArray(
-                interaction.triggers
-            )
-        ) {
-
-            for (
-                const trigger
-                of interaction.triggers
-            ) {
-
-                const key =
-                    trigger
-                        ?.metaData
-                        ?.eventDefinitionKey;
-
-
-                if (key) {
-
-                    return key;
-
-                }
-
-            }
-
-        }
-
-
-        /*
-         * Additional fallback structures.
-         */
-
-        const candidates = [
-
-            interaction
-                ?.metaData
-                ?.eventDefinitionKey,
-
-            interaction
-                ?.eventDefinitionKey,
-
-            interaction
-                ?.trigger
-                ?.metaData
-                ?.eventDefinitionKey,
-
-            interaction
-                ?.triggers?.[0]
-                ?.eventDefinitionKey,
-
-            interaction
-                ?.triggers?.[0]
-                ?.metaData
-                ?.eventDefinitionKey
-
-        ];
-
-
-        for (
-            const candidate
-            of candidates
-        ) {
+            log(
+                "REQUESTED INTERACTION",
+                interaction
+            );
 
             if (
-                candidate &&
-                String(candidate).trim()
+                interaction &&
+                interaction.triggers &&
+                interaction.triggers.length
             ) {
 
-                return String(
-                    candidate
-                ).trim();
+                const trigger =
+                    interaction.triggers[0];
+
+                eventDefinitionKey =
+                    trigger.eventDefinitionKey || "";
 
             }
 
-        }
-
-
-        return "";
-
-    }
-
-
-    // =====================================================
-    // LOAD EVENT FIELDS
-    // =====================================================
-
-    async function loadEventFields() {
-
-        const container =
-            $("#variableFields");
-
-
-        container.html(
-            `
-            <div class="variable-loading">
-                Loading Journey Event fields...
-            </div>
-            `
-        );
-
-
-        try {
-
-            if (
-                !eventDefinitionKey
-            ) {
-
-                throw new Error(
-                    "Journey Event Definition Key is missing."
-                );
-
-            }
-
-
-            const url =
-                `/event-fields?eventDefinitionKey=${
-                    encodeURIComponent(
-                        eventDefinitionKey
-                    )
-                }`;
-
-
-            console.log(
-                "Loading Event Fields:",
-                url
-            );
-
-
-            const response =
-                await fetch(
-                    url,
-                    {
-
-                        method:
-                            "GET",
-
-                        headers: {
-
-                            Accept:
-                                "application/json"
-
-                        }
-
-                    }
-                );
-
-
-            const responseText =
-                await response.text();
-
-
-            console.log(
-                "Event Fields HTTP Status:",
-                response.status
-            );
-
-
-            console.log(
-                "Event Fields Response:",
-                responseText
-            );
-
-
-            let data;
-
-
-            try {
-
-                data =
-                    JSON.parse(
-                        responseText
-                    );
-
-            }
-            catch (error) {
-
-                throw new Error(
-                    "Event Fields API returned invalid JSON."
-                );
-
-            }
-
-
-            if (
-                !response.ok ||
-                !data.success
-            ) {
-
-                throw new Error(
-                    data.error ||
-                    data.message ||
-                    `HTTP ${response.status}`
-                );
-
-            }
-
-
-            journeyEventFields =
-                Array.isArray(data.fields)
-                    ? data.fields
-                    : [];
-
-
-            window.journeyEventFields =
-                journeyEventFields;
-
-
-            console.log(
-                "Journey Event Fields Loaded:",
-                journeyEventFields
-            );
-
-
-            if (
-                !journeyEventFields.length
-            ) {
-
-                throw new Error(
-                    "No fields were returned for this Journey Event."
-                );
-
-            }
-
-
-            renderPhoneFieldSelector();
-
-
-            container.html(
-                `
-                <div class="variable-loading">
-                    Journey Event fields loaded successfully.
-                </div>
-                `
-            );
-
-
-            console.log(
-                "Event Fields Loaded Successfully."
-            );
-
-        }
-        catch (error) {
-
-            console.error(
-                "Unable to load Journey Event fields:",
-                error
-            );
-
-
-            showFieldError(
-                error.message
-            );
-
-        }
-
-    }
-
-
-    // =====================================================
-    // DETECT PHONE FIELD
-    // =====================================================
-
-    function detectPhoneField(
-        fields
-    ) {
-
-        if (
-            !Array.isArray(fields)
-        ) {
-
-            return "";
-
-        }
-
-
-        const priorityNames = [
-
-            "MobilePhone",
-
-            "Mobile",
-
-            "Phone",
-
-            "PhoneNumber",
-
-            "Phone_Number",
-
-            "Mobile_No",
-
-            "MobileNo",
-
-            "CellPhone",
-
-            "Telephone",
-
-            "ContactMobile"
-
-        ];
-
-
-        /*
-         * First check exact names.
-         */
-
-        for (
-            const preferred
-            of priorityNames
-        ) {
-
-            const found =
-                fields.find(
-                    field =>
-                        String(
-                            field.name ||
-                            ""
-                        ).toLowerCase() ===
-                        preferred.toLowerCase()
-                );
-
-
-            if (found) {
-
-                return found.name;
-
+            if (eventDefinitionKey) {
+                loadEventFields();
             }
 
         }
+    );
 
 
-        /*
-         * Then check partial names.
-         */
+    // =====================================================
+    // REQUESTED ACTIVITY
+    // =====================================================
 
-        const found =
-            fields.find(
-                field => {
+    connection.on(
+        "requestedActivity",
+        function (data) {
 
-                    const name =
-                        String(
-                            field.name ||
-                            ""
-                        ).toLowerCase();
-
-
-                    return (
-
-                        name.includes(
-                            "mobile"
-                        ) ||
-
-                        name.includes(
-                            "phone"
-                        ) ||
-
-                        name.includes(
-                            "telephone"
-                        )
-
-                    );
-
-                }
+            log(
+                "REQUESTED ACTIVITY",
+                data
             );
 
+            payload = data || {};
 
-        return found
-            ? found.name
-            : "";
-
-    }
-
-
-    // =====================================================
-    // PHONE FIELD SELECTOR
-    // =====================================================
-
-    function renderPhoneFieldSelector() {
-
-        /*
-         * The current index.html does not contain
-         * a dedicated phone selector.
-         *
-         * Therefore create it dynamically above
-         * the personalization rows.
-         */
-
-        const variablesBox =
-            $(".variables-box");
-
-
-        if (
-            !variablesBox.length
-        ) {
-
-            return;
+            restoreActivityConfiguration();
 
         }
-
-
-        $("#phoneFieldSelector")
-            .remove();
-
-
-        const options =
-            journeyEventFields
-                .map(
-                    field => {
-
-                        const name =
-                            field.name ||
-                            "";
-
-
-                        if (!name) {
-
-                            return "";
-
-                        }
-
-
-                        const selected =
-                            name ===
-                            selectedPhoneField
-                                ? "selected"
-                                : "";
-
-
-                        return `
-                        <option
-                            value="${escapeAttribute(name)}"
-                            ${selected}
-                        >
-                            ${escapeHtml(name)}
-                        </option>
-                        `;
-
-                    }
-                )
-                .join("");
-
-
-        const selector =
-            $(`
-            <div
-                id="phoneFieldSelector"
-                style="
-                    margin-bottom:12px;
-                    padding:10px;
-                    background:#F8FAFC;
-                    border:1px solid #E1E7EC;
-                    border-radius:7px;
-                "
-            >
-
-                <div
-                    style="
-                        font-size:11px;
-                        font-weight:600;
-                        margin-bottom:6px;
-                        color:#1A2B3C;
-                    "
-                >
-                    Mobile / Phone Field
-                </div>
-
-
-                <div
-                    style="
-                        font-size:10px;
-                        color:#5B6B7A;
-                        margin-bottom:7px;
-                        line-height:1.4;
-                    "
-                >
-                    Select the Journey Event field containing
-                    the recipient's mobile number.
-                </div>
-
-
-                <select
-                    id="phoneField"
-                    style="
-                        width:100%;
-                        height:34px;
-                        border:1px solid #E1E7EC;
-                        border-radius:6px;
-                        padding:0 8px;
-                        background:#fff;
-                    "
-                >
-
-                    <option value="">
-                        Select mobile / phone field
-                    </option>
-
-                    ${options}
-
-                </select>
-
-            </div>
-            `);
-
-
-        /*
-         * Put phone selector at the beginning
-         * of the variables box.
-         */
-
-        variablesBox
-            .prepend(
-                selector
-            );
-
-
-        $("#phoneField")
-            .on(
-                "change",
-                function () {
-
-                    selectedPhoneField =
-                        $(this).val() || "";
-
-
-                    console.log(
-                        "Selected Phone Field:",
-                        selectedPhoneField
-                    );
-
-                }
-            );
-
-    }
+    );
 
 
     // =====================================================
-    // SHOW FIELD ERROR
-    // =====================================================
-
-    function showFieldError(
-        message
-    ) {
-
-        $("#variableFields")
-            .html(
-                `
-                <div class="variable-error">
-                    Unable to load Journey Event fields.<br>
-                    ${escapeHtml(
-                        message ||
-                        "Unknown error"
-                    )}
-                </div>
-                `
-            );
-
-    }
-
-
-    // =====================================================
-    // ADD VARIABLE ROW
-    // =====================================================
-
-    window.addVariableRow =
-        function (
-            selectedField = ""
-        ) {
-
-            const fields =
-                window.journeyEventFields ||
-                journeyEventFields ||
-                [];
-
-
-            if (
-                !fields.length
-            ) {
-
-                alert(
-                    "Journey Event fields are not available."
-                );
-
-                return;
-
-            }
-
-
-            const container =
-                $("#variableFields");
-
-
-            const id =
-                `variable-${Date.now()}-${Math.floor(
-                    Math.random() * 10000
-                )}`;
-
-
-            const options =
-                fields
-                    .map(
-                        field => {
-
-                            const name =
-                                field.name ||
-                                "";
-
-
-                            if (!name) {
-
-                                return "";
-
-                            }
-
-
-                            const selected =
-                                name ===
-                                selectedField
-                                    ? "selected"
-                                    : "";
-
-
-                            return `
-                            <option
-                                value="${escapeAttribute(name)}"
-                                ${selected}
-                            >
-                                ${escapeHtml(name)}
-                            </option>
-                            `;
-
-                        }
-                    )
-                    .join("");
-
-
-            const row =
-                $(`
-                <div
-                    class="variable-row"
-                    data-variable-id="${id}"
-                >
-
-                    <select
-                        class="variable-select"
-                    >
-
-                        <option value="">
-                            Select field
-                        </option>
-
-                        ${options}
-
-                    </select>
-
-
-                    <button
-                        type="button"
-                        class="insert-variable"
-                    >
-                        Insert
-                    </button>
-
-
-                    <button
-                        type="button"
-                        class="remove-variable"
-                    >
-                        ×
-                    </button>
-
-                </div>
-                `);
-
-
-            row.find(
-                ".insert-variable"
-            )
-            .on(
-                "click",
-                function () {
-
-                    const field =
-                        row.find(
-                            ".variable-select"
-                        ).val();
-
-
-                    if (!field) {
-
-                        alert(
-                            "Please select a field."
-                        );
-
-                        return;
-
-                    }
-
-
-                    insertVariable(
-                        field
-                    );
-
-                }
-            );
-
-
-            row.find(
-                ".remove-variable"
-            )
-            .on(
-                "click",
-                function () {
-
-                    row.remove();
-
-                }
-            );
-
-
-            container.append(
-                row
-            );
-
-        };
-
-
-    // =====================================================
-    // INSERT VARIABLE
-    // =====================================================
-
-    function insertVariable(
-        field
-    ) {
-
-        if (
-            !eventDefinitionKey
-        ) {
-
-            alert(
-                "Journey Event Definition is not available."
-            );
-
-            return;
-
-        }
-
-
-        if (!field) {
-
-            return;
-
-        }
-
-
-        /*
-         * Journey Builder Event Data Binding
-         */
-
-        const token =
-            `{{Event.${eventDefinitionKey}.${field}}}`;
-
-
-        const textarea =
-            document.getElementById(
-                "smsMessage"
-            );
-
-
-        if (!textarea) {
-
-            return;
-
-        }
-
-
-        const start =
-            textarea.selectionStart;
-
-
-        const end =
-            textarea.selectionEnd;
-
-
-        const current =
-            textarea.value;
-
-
-        textarea.value =
-            current.substring(
-                0,
-                start
-            ) +
-            token +
-            current.substring(
-                end
-            );
-
-
-        textarea.focus();
-
-
-        textarea.selectionStart =
-            textarea.selectionEnd =
-                start +
-                token.length;
-
-
-        console.log(
-            "Inserted variable:",
-            token
-        );
-
-    }
-
-
-    // =====================================================
-    // RESTORE CONFIGURATION
+    // RESTORE ACTIVITY CONFIGURATION
     // =====================================================
 
     function restoreActivityConfiguration() {
@@ -1036,37 +360,10 @@
         try {
 
             const args =
-                payload
-                    ?.arguments
-                    ?.execute
-                    ?.inArguments;
-
-
-            if (
-                !Array.isArray(args)
-            ) {
-
-                console.log(
-                    "No previous inArguments found."
-                );
-
-                return;
-
-            }
-
-
-            console.log(
-                "Restoring inArguments:",
-                JSON.stringify(
-                    args,
-                    null,
-                    2
-                )
-            );
-
+                payload?.arguments?.execute?.inArguments || [];
 
             /*
-             * Message
+             * Restore SMS message.
              */
 
             const messageArg =
@@ -1081,25 +378,19 @@
                             )
                 );
 
-
-            if (
-                messageArg
-            ) {
+            if (messageArg) {
 
                 $("#smsMessage")
                     .val(
-                        messageArg.message ||
-                        ""
+                        messageArg.message || ""
                     )
-                    .trigger(
-                        "input"
-                    );
+                    .trigger("input");
 
             }
 
 
             /*
-             * Phone binding
+             * Restore phone binding.
              */
 
             const phoneArg =
@@ -1114,36 +405,26 @@
                             )
                 );
 
-
-            if (
-                phoneArg
-            ) {
+            if (phoneArg) {
 
                 const phoneValue =
                     String(
-                        phoneArg.phoneNumber ||
-                        ""
+                        phoneArg.phoneNumber || ""
                     );
-
 
                 const match =
                     phoneValue.match(
                         /^\{\{Event\.(.+?)\.(.+?)\}\}$/
                     );
 
-
-                if (
-                    match
-                ) {
+                if (match) {
 
                     eventDefinitionKey =
                         eventDefinitionKey ||
                         match[1];
 
-
                     selectedPhoneField =
                         match[2];
-
 
                     console.log(
                         "Restored Phone Field:",
@@ -1160,9 +441,7 @@
              * refresh phone selector.
              */
 
-            if (
-                journeyEventFields.length
-            ) {
+            if (journeyEventFields.length) {
 
                 renderPhoneFieldSelector();
 
@@ -1203,9 +482,9 @@
 
 
             const message =
-                $("#smsMessage")
-                    .val()
-                    .trim();
+                String(
+                    $("#smsMessage").val() || ""
+                ).trim();
 
 
             if (!message) {
@@ -1220,132 +499,151 @@
 
 
             /*
-             * Get selected mobile field.
+             * Read the phone-number binding from
+             * the existing Journey Builder activity
+             * configuration.
              */
 
-            const phoneFieldElement =
-                document.getElementById(
-                    "phoneField"
+            const existingArguments =
+                payload?.arguments?.execute?.inArguments || [];
+
+            const phoneArgument =
+                existingArguments.find(
+                    item =>
+                        item &&
+                        Object.prototype.hasOwnProperty.call(
+                            item,
+                            "phoneNumber"
+                        )
                 );
-
-
-            if (
-                phoneFieldElement
-            ) {
-
-                selectedPhoneField =
-                    phoneFieldElement.value ||
-                    "";
-
-            }
-
-
-            /*
-             * If no phone field is explicitly
-             * selected, automatically detect it.
-             */
-
-            if (
-                !selectedPhoneField
-            ) {
-
-                selectedPhoneField =
-                    detectPhoneField(
-                        journeyEventFields
-                    );
-
-            }
-
-
-            if (
-                !selectedPhoneField
-            ) {
-
-                alert(
-                    "Please select the Mobile / Phone field."
-                );
-
-                return;
-
-            }
-
-
-            if (
-                !eventDefinitionKey
-            ) {
-
-                alert(
-                    "Journey Event Definition is not available."
-                );
-
-                return;
-
-            }
-
-
-            /*
-             * Build phone binding.
-             */
 
             const phoneBinding =
-                `{{Event.${eventDefinitionKey}.${selectedPhoneField}}}`;
+                String(
+                    phoneArgument?.phoneNumber || ""
+                ).trim();
+
+
+            if (!phoneBinding) {
+
+                alert(
+                    "The Mobile / Phone field is not available in the Journey Builder activity configuration. Please configure it there and reopen this activity."
+                );
+
+                return;
+
+            }
 
 
             /*
-             * Build activity arguments.
+             * Validate the Journey Builder phone binding.
              */
 
-            const inArguments = [
-
-                {
-                    message: message
-                },
-
-                {
-                    phoneNumber: phoneBinding
-                }
-
-            ];
+            const phoneMatch =
+                phoneBinding.match(
+                    /^\{\{Event\.(.+?)\.(.+?)\}\}$/
+                );
 
 
-            console.log(
-                "Saving Activity Configuration:",
-                JSON.stringify(
-                    inArguments,
-                    null,
-                    2
-                )
-            );
+            if (!phoneMatch) {
 
+                alert(
+                    "The Mobile / Phone field binding is invalid. Please check the Journey Builder configuration."
+                );
+
+                return;
+
+            }
+
+
+            eventDefinitionKey =
+                phoneMatch[1];
+
+            selectedPhoneField =
+                phoneMatch[2];
+
+
+            /*
+             * Build the activity payload.
+             */
+
+            payload =
+                payload || {};
 
             payload.arguments =
                 payload.arguments || {};
-
 
             payload.arguments.execute =
                 payload.arguments.execute || {};
 
 
-            payload.arguments.execute.inArguments =
-                inArguments;
+            payload.arguments.execute.inArguments = [
+
+                {
+                    contactKey:
+                        "{{Contact.Key}}"
+                },
+
+                {
+                    phoneNumber:
+                        phoneBinding
+                },
+
+                {
+                    message:
+                        message
+                }
+
+            ];
 
 
             payload.metaData =
                 payload.metaData || {};
 
-
             payload.metaData.isConfigured =
                 true;
 
 
-            connection.trigger(
-                "updateActivity",
-                payload
-            );
+            /*
+             * Helpful metadata.
+             */
+
+            payload.metaData
+                .selectedPhoneField =
+                    selectedPhoneField;
+
+            payload.metaData
+                .eventDefinitionKey =
+                    eventDefinitionKey;
 
 
             console.log(
-                "Activity Configuration Updated Successfully."
+                "================================================"
+            );
+
+            console.log(
+                "FINAL ACTIVITY PAYLOAD"
+            );
+
+            console.log(
+                JSON.stringify(
+                    payload,
+                    null,
+                    2
+                )
+            );
+
+            console.log(
+                "================================================"
+            );
+
+
+            /*
+             * Send configuration to Journey Builder.
+             */
+
+            connection.trigger(
+                "updateActivity",
+                payload
             );
 
         }
@@ -1353,49 +651,82 @@
 
 
     // =====================================================
-    // HELPERS
+    // PREVIOUS
     // =====================================================
 
-    function escapeHtml(
-        value
-    ) {
+    connection.on(
+        "clickedBack",
+        function () {
 
-        return String(
-            value || ""
-        )
-        .replace(
-            /&/g,
-            "&amp;"
-        )
-        .replace(
-            /</g,
-            "&lt;"
-        )
-        .replace(
-            />/g,
-            "&gt;"
-        )
-        .replace(
-            /"/g,
-            "&quot;"
-        )
-        .replace(
-            /'/g,
-            "&#039;"
+            console.log(
+                "Clicked Back"
+            );
+
+            connection.trigger(
+                "prevStep"
+            );
+
+        }
+    );
+
+
+    // =====================================================
+    // CANCEL
+    // =====================================================
+
+    connection.on(
+        "clickedCancel",
+        function () {
+
+            console.log(
+                "Clicked Cancel"
+            );
+
+            connection.trigger(
+                "cancel"
+            );
+
+        }
+    );
+
+
+    // =====================================================
+    // READY
+    // =====================================================
+
+    $(document).ready(function () {
+
+        console.log(
+            "================================================"
         );
 
-    }
-
-
-    function escapeAttribute(
-        value
-    ) {
-
-        return escapeHtml(
-            value
+        console.log(
+            "TWILIO SMS CUSTOM ACTIVITY INITIALIZING"
         );
 
-    }
+        console.log(
+            "================================================"
+        );
+
+        connection.trigger("ready");
+
+        console.log(
+            "Postmonger READY triggered"
+        );
+
+        connection.trigger("requestInteraction");
+
+        console.log(
+            "Requested Journey Interaction"
+        );
+
+        connection.trigger("requestActivity");
+
+        console.log(
+            "Requested Activity Configuration"
+        );
+
+    });
 
 
 })();
