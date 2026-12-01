@@ -54,8 +54,6 @@ function safeErrorText(value) {
 function requestToken() {
     return new Promise((resolve, reject) => {
         try {
-            // AUTH BASE URI
-
             const baseUrl = normalizeBaseUrl(
                 process.env.SFMC_AUTH_BASE_URI
             );
@@ -65,8 +63,6 @@ function requestToken() {
                 baseUrl
             );
 
-            // CLIENT CREDENTIALS
-
             const clientId =
                 process.env.SFMC_CLIENT_ID;
 
@@ -75,21 +71,15 @@ function requestToken() {
 
             if (!clientId) {
                 return reject(
-                    new Error(
-                        "SFMC_CLIENT_ID is missing"
-                    )
+                    new Error("SFMC_CLIENT_ID is missing")
                 );
             }
 
             if (!clientSecret) {
                 return reject(
-                    new Error(
-                        "SFMC_CLIENT_SECRET is missing"
-                    )
+                    new Error("SFMC_CLIENT_SECRET is missing")
                 );
             }
-
-            // OPTIONAL BUSINESS UNIT
 
             const targetMid =
                 process.env.SFMC_TARGET_MID;
@@ -117,153 +107,105 @@ function requestToken() {
                 "Requesting new SFMC OAuth token..."
             );
 
-            // HTTPS REQUEST
-
             const request = https.request(
                 url,
                 {
                     method: "POST",
-
                     headers: {
                         "Content-Type": "application/json",
                         Accept: "application/json",
-                        "Content-Length": Buffer.byteLength(
-                            payload
-                        )
+                        "Content-Length": Buffer.byteLength(payload)
                     },
-
                     timeout: 30000
                 },
-
                 response => {
                     let body = "";
 
-                    // RESPONSE DATA
+                    response.on("data", chunk => {
+                        body += chunk;
+                    });
 
-                    response.on(
-                        "data",
-                        chunk => {
-                            body += chunk;
+                    response.on("end", () => {
+                        if (
+                            response.statusCode < 200 ||
+                            response.statusCode >= 300
+                        ) {
+                            return reject(
+                                new Error(
+                                    `SFMC OAuth failed (${response.statusCode}): ${safeErrorText(body)}`
+                                )
+                            );
                         }
-                    );
 
-                    // RESPONSE COMPLETE
+                        let data;
 
-                    response.on(
-                        "end",
-                        () => {
-                            if (
-                                response.statusCode < 200 ||
-                                response.statusCode >= 300
-                            ) {
-                                return reject(
-                                    new Error(
-                                        `SFMC OAuth failed (${response.statusCode}): ${safeErrorText(body)}`
-                                    )
-                                );
-                            }
-
-                            // PARSE JSON
-
-                            let data;
-
-                            try {
-                                data = JSON.parse(body);
-                            } catch (error) {
-                                return reject(
-                                    new Error(
-                                        `Unable to parse SFMC OAuth response: ${error.message}`
-                                    )
-                                );
-                            }
-
-                            // ACCESS TOKEN
-
-                            if (!data.access_token) {
-                                return reject(
-                                    new Error(
-                                        "SFMC OAuth response did not contain access_token"
-                                    )
-                                );
-                            }
-
-                            // INSTANCE URLS
-
-                            const restInstanceUrl =
-                                data.rest_instance_url ||
-                                process.env.SFMC_REST_BASE_URI;
-
-                            const soapInstanceUrl =
-                                data.soap_instance_url ||
-                                process.env.SFMC_SOAP_BASE_URI;
-
-                            if (!restInstanceUrl) {
-                                console.warn(
-                                    "WARNING: SFMC REST instance URL was not returned and SFMC_REST_BASE_URI is not configured."
-                                );
-                            }
-
-                            if (!soapInstanceUrl) {
-                                console.warn(
-                                    "WARNING: SFMC SOAP instance URL was not returned and SFMC_SOAP_BASE_URI is not configured."
-                                );
-                            }
-
-                            // RESOLVE
-
-                            resolve({
-                                access_token:
-                                    data.access_token,
-
-                                token_type:
-                                    data.token_type || "Bearer",
-
-                                expires_in:
-                                    Number(data.expires_in) || 1080,
-
-                                scope:
-                                    data.scope || "",
-
-                                rest_instance_url:
-                                    restInstanceUrl,
-
-                                soap_instance_url:
-                                    soapInstanceUrl
-                            });
+                        try {
+                            data = JSON.parse(body);
+                        } catch (error) {
+                            return reject(
+                                new Error(
+                                    `Unable to parse SFMC OAuth response: ${error.message}`
+                                )
+                            );
                         }
-                    );
+
+                        if (!data.access_token) {
+                            return reject(
+                                new Error(
+                                    "SFMC OAuth response did not contain access_token"
+                                )
+                            );
+                        }
+
+                        const restInstanceUrl =
+                            data.rest_instance_url ||
+                            process.env.SFMC_REST_BASE_URI;
+
+                        const soapInstanceUrl =
+                            data.soap_instance_url ||
+                            process.env.SFMC_SOAP_BASE_URI;
+
+                        if (!restInstanceUrl) {
+                            console.warn(
+                                "WARNING: SFMC REST instance URL was not returned and SFMC_REST_BASE_URI is not configured."
+                            );
+                        }
+
+                        if (!soapInstanceUrl) {
+                            console.warn(
+                                "WARNING: SFMC SOAP instance URL was not returned and SFMC_SOAP_BASE_URI is not configured."
+                            );
+                        }
+
+                        resolve({
+                            access_token: data.access_token,
+                            token_type: data.token_type || "Bearer",
+                            expires_in: Number(data.expires_in) || 1080,
+                            scope: data.scope || "",
+                            rest_instance_url: restInstanceUrl,
+                            soap_instance_url: soapInstanceUrl
+                        });
+                    });
                 }
             );
 
-            // REQUEST ERROR
+            request.on("error", error => {
+                reject(
+                    new Error(
+                        `SFMC OAuth network error: ${error.message}`
+                    )
+                );
+            });
 
-            request.on(
-                "error",
-                error => {
-                    reject(
-                        new Error(
-                            `SFMC OAuth network error: ${error.message}`
-                        )
-                    );
-                }
-            );
+            request.on("timeout", () => {
+                request.destroy();
 
-            // REQUEST TIMEOUT
-
-            request.on(
-                "timeout",
-                () => {
-                    request.destroy();
-
-                    reject(
-                        new Error(
-                            "SFMC OAuth request timed out after 30 seconds"
-                        )
-                    );
-                }
-            );
-
-            // SEND REQUEST
+                reject(
+                    new Error(
+                        "SFMC OAuth request timed out after 30 seconds"
+                    )
+                );
+            });
 
             request.write(payload);
             request.end();
@@ -281,8 +223,6 @@ function requestToken() {
 async function getAuthDetails() {
     const now = Date.now();
 
-    // RETURN CACHED TOKEN
-
     if (
         cachedAuth &&
         tokenExpiresAt > now
@@ -290,20 +230,14 @@ async function getAuthDetails() {
         return cachedAuth;
     }
 
-    // PREVENT DUPLICATE TOKEN REQUESTS
-
     if (tokenRequestPromise) {
         return tokenRequestPromise;
     }
-
-    // REQUEST NEW TOKEN
 
     tokenRequestPromise = requestToken()
         .then(tokenResponse => {
             const expiresIn =
                 Number(tokenResponse.expires_in) || 1080;
-
-            // REFRESH BUFFER
 
             const refreshBuffer = Math.min(
                 120,
@@ -321,26 +255,13 @@ async function getAuthDetails() {
                 ) * 1000;
 
             cachedAuth = {
-                access_token:
-                    tokenResponse.access_token,
-
-                token_type:
-                    tokenResponse.token_type,
-
-                expires_in:
-                    expiresIn,
-
-                scope:
-                    tokenResponse.scope,
-
-                rest_instance_url:
-                    tokenResponse.rest_instance_url,
-
-                soap_instance_url:
-                    tokenResponse.soap_instance_url
+                access_token: tokenResponse.access_token,
+                token_type: tokenResponse.token_type,
+                expires_in: expiresIn,
+                scope: tokenResponse.scope,
+                rest_instance_url: tokenResponse.rest_instance_url,
+                soap_instance_url: tokenResponse.soap_instance_url
             };
-
-            // LOG NON-SENSITIVE INFORMATION
 
             console.log(
                 "================================================"
