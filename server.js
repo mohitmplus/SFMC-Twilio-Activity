@@ -595,8 +595,6 @@ async function logTransaction({
     }
 
 }
-
-
 // =========================================================
 // JOURNEY JWT
 // =========================================================
@@ -662,115 +660,76 @@ function verifyJourneyJWT(req) {
 // GET EVENT DEFINITION
 // =========================================================
 
-async function getEventDefinition(
-    eventDefinitionKey
-) {
+async function getEventDefinition(eventDefinitionKey) {
+    const key = String(eventDefinitionKey || "").trim();
 
-    if (!eventDefinitionKey) {
-
-        throw new Error(
-            "eventDefinitionKey is required"
-        );
-
+    if (!key) {
+        throw new Error("eventDefinitionKey is required");
     }
 
-    const token =
-        await getAccessToken();
+    // Use the REST instance URL returned with this OAuth token.
+    // This avoids calling a stale or mismatched SFMC REST stack URL.
+    const auth = await getAuthDetails();
 
-    if (!token) {
-
-        throw new Error(
-            "SFMC access token is empty"
-        );
-
+    if (!auth || !auth.access_token) {
+        throw new Error("SFMC access token is empty");
     }
 
     const restBase =
+        auth.rest_instance_url ||
         process.env.SFMC_REST_BASE_URI;
 
     if (!restBase) {
-
         throw new Error(
-            "SFMC_REST_BASE_URI is not configured"
+            "SFMC REST instance URL is missing. Check the OAuth response and SFMC_REST_BASE_URI."
         );
-
     }
 
-    const cleanBase =
-        restBase.replace(
-            /\/+$/,
-            ""
-        );
-
+    const cleanBase = String(restBase).replace(/\/+$/, "");
     const url =
-        `${cleanBase}` +
-        `/interaction/v1/eventDefinitions/key:` +
-        `${encodeURIComponent(
-            eventDefinitionKey
-        )}`;
+        `${cleanBase}/interaction/v1/eventDefinitions/key:${encodeURIComponent(key)}`;
 
+    console.log("================================================");
+    console.log("EVENT DEFINITION API REQUEST");
+    console.log("Event Definition Key:", key);
+    console.log("REST instance:", cleanBase);
+    console.log("Request URL:", url);
+    console.log("OAuth scope:", auth.scope || "(not returned)");
+    console.log("================================================");
+
+    const response = await fetch(url, {
+        method: "GET",
+        headers: {
+            Authorization: `Bearer ${auth.access_token}`,
+            Accept: "application/json"
+        }
+    });
+
+    const responseText = await response.text();
+
+    console.log("EVENT DEFINITION API HTTP STATUS:", response.status);
+    // Response body is useful for diagnosing 400s; redact any accidental tokens.
     console.log(
-        "Getting Event Definition:"
-    );
-
-    console.log(
-        url
-    );
-
-    const response =
-        await fetch(
-            url,
-            {
-
-                method: "GET",
-
-                headers: {
-
-                    Authorization:
-                        `Bearer ${token}`,
-
-                    Accept:
-                        "application/json"
-
-                }
-
-            }
-        );
-
-    const text =
-        await response.text();
-
-    console.log(
-        "Event Definition HTTP:",
-        response.status
+        "EVENT DEFINITION API RESPONSE:",
+        safeErrorText(responseText).slice(0, 12000)
     );
 
     if (!response.ok) {
-
         throw new Error(
-            `Event Definition API failed. HTTP ${response.status}. ${safeErrorText(text)}`
+            `Event Definition API failed. HTTP ${response.status}. ${safeErrorText(responseText)}`
         );
-
     }
 
     let data;
-
     try {
-
-        data =
-            JSON.parse(text);
-
-    }
-    catch (error) {
-
+        data = JSON.parse(responseText);
+    } catch (error) {
         throw new Error(
-            "Event Definition API returned invalid JSON"
+            `Event Definition API returned invalid JSON: ${error.message}`
         );
-
     }
 
     return data;
-
 }
 
 
@@ -1103,18 +1062,12 @@ async function soapRetrieve(
     }
 
     if (
-        /<(?:[\w-]+:)?Fault\b/i.test(
-            text
-        ) ||
-        /<faultstring>/i.test(
-            text
-        )
+        /<(?:[\w-]+:)?Fault\b/i.test(text) ||
+        /<faultstring>/i.test(text)
     ) {
 
         const fault =
-            extractSoapFault(
-                text
-            );
+            extractSoapFault(text);
 
         throw new Error(
             `SFMC SOAP error: ${fault.faultString || fault.detail || "Unknown SOAP fault"}`
@@ -1151,25 +1104,16 @@ async function getDataExtensionCustomerKey(
 
     const xml =
         await soapRetrieve(
-
             token,
-
             endpoint,
-
             "DataExtension",
-
             [
-
                 "ObjectID",
                 "CustomerKey",
                 "Name"
-
             ],
-
             "ObjectID",
-
             dataExtensionId
-
         );
 
     console.log(
@@ -1209,8 +1153,6 @@ async function getDataExtensionCustomerKey(
     };
 
 }
-
-
 // =========================================================
 // GET DE FIELDS
 // =========================================================
@@ -1571,8 +1513,7 @@ app.get(
                             })
                         )
                         .filter(
-                            field =>
-                                field.name
+                            field => field.name
                         );
 
             }
@@ -1586,7 +1527,6 @@ app.get(
                 findDataExtensionCustomerKey(
                     eventDefinition
                 );
-
 
             if (!customerKey) {
 
@@ -1618,11 +1558,6 @@ app.get(
 
             // =================================================
             // 4. GET FIELDS FROM SOAP
-            // =================================================
-            //
-            // Always use SOAP when possible.
-            // This gives the real DE schema.
-            //
             // =================================================
 
             fields =
@@ -1750,8 +1685,6 @@ app.get(
 
     }
 );
-
-
 // =========================================================
 // EXECUTE
 // =========================================================
@@ -2051,8 +1984,7 @@ app.post(
                 });
 
             }
-
-
+            
             // =================================================
             // CONSENT
             // =================================================
