@@ -1,4 +1,3 @@
-
 const https = require("https");
 
 
@@ -633,7 +632,7 @@ async function getSoapInstanceUrl() {
 
         throw new Error(
             "SFMC SOAP instance URL is not available"
-        );
+        )
 
     }
 
